@@ -1,0 +1,11 @@
+{
+  "start_place": "조종실",
+  "places": ["조종실", "화물칸", "정비실", "선장실", "주방"],
+  "clues": {
+    "clue_log":  {"place": "조종실", "kind": "lasers",   "how": "길눈이에게 기록의 빈 시간을 증거로 따진다"},
+    "clue_pod":  {"place": "정비실", "kind": "lasers",   "how": "서리 자국과 격납고를 조사한다"},
+    "clue_mara": {"place": "주방",   "kind": "feelings", "how": "마라의 걱정을 알아주고 달랜다"}
+  },
+  "ending_requires": ["clue_log", "clue_pod", "clue_mara"],
+  "max_failures": 4
+}
