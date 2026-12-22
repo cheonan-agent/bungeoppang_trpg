@@ -2,15 +2,16 @@
 import logging
 
 import openai
+from langchain_core.messages import AIMessage
 from langchain_openai import ChatOpenAI
 from pydantic import ValidationError
 
 from app.config import MAX_OUTPUT_TOKENS, MODEL_NAME, REASONING_EFFORT
-from app.schemas import ChatAnswer
+from app.schemas import Action
 
 logger = logging.getLogger(__name__)
 
-# STEP 02의 AsyncOpenAI 대신 LangChain의 ChatOpenAI를 쓴다. Responses API를 그대로 쓰도록 켠다.
+# 장면 서술에 쓰는 모델
 chat_model = ChatOpenAI(
     model=MODEL_NAME,
     use_responses_api=True,
@@ -20,16 +21,18 @@ chat_model = ChatOpenAI(
     max_retries=2,
 )
 
-# ChatAnswer 모양으로 답을 받는 모델. include_raw=True면 원래 응답(토큰 사용량)도 함께 받는다.
-answer_model = chat_model.with_structured_output(ChatAnswer, include_raw=True)
+# 행동 분류에 쓰는 모델. include_raw=True면 원래 응답(토큰 사용량)도 함께 받는다.
+action_model = chat_model.with_structured_output(Action, include_raw=True)
 
 
 class LLMError(Exception):
     """LLM 호출에 실패했을 때"""
-async def generate_answer(messages: list[dict[str, str]]) -> tuple[ChatAnswer, dict[str, int]]:
-    """대화를 보내고 ChatAnswer와 토큰 사용량을 돌려준다. (STEP 02와 쓰는 법이 같다)"""
+
+
+async def _invoke(model, messages: list[dict[str, str]]):
+    """모델을 부르고, 실패하면 LLMError로 바꾼다."""
     try:
-        result = await answer_model.ainvoke(messages)
+        return await model.ainvoke(messages)
     except openai.AuthenticationError as e:
         logger.error("API 키 인증 실패")
         raise LLMError("API 키를 확인해야 한다") from e
@@ -41,18 +44,30 @@ async def generate_answer(messages: list[dict[str, str]]) -> tuple[ChatAnswer, d
         raise LLMError("LLM 호출에 실패했다") from e
     except ValidationError as e:
         logger.error("응답이 스키마와 맞지 않는다: %s", e.error_count())
-        raise LLMError("답변 형식이 올바르지 않다") from e
+        raise LLMError("응답 형식이 올바르지 않다") from e
 
-    answer = result["parsed"]
-    if answer is None:  # 형식에 맞는 답을 받지 못했다 (parsing_error에 이유가 있다)
-        logger.warning("구조화 응답을 받지 못했다: %s", result["parsing_error"])
-        raise LLMError("답변을 끝까지 받지 못했다")
-    if not answer.answer.strip():
-        logger.warning("빈 답변을 받았다")
-        raise LLMError("답변을 받지 못했다. 다시 시도해야 한다")
 
-    meta = result["raw"].usage_metadata or {}
-    usage = {"input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0)}
-    reasoning = meta.get("output_token_details", {}).get("reasoning", 0)
-    logger.info("LLM 응답 완료 (입력 %d / 출력 %d / 그중 추론 %d 토큰)", usage["input"], usage["output"], reasoning)
-    return answer, usage
+def _log_usage(name: str, message: AIMessage) -> None:
+    meta = message.usage_metadata or {}
+    logger.info("%s 완료 (입력 %d / 출력 %d 토큰)", name, meta.get("input_tokens", 0), meta.get("output_tokens", 0))
+
+
+async def classify_action(messages: list[dict[str, str]]) -> Action:
+    """플레이어의 행동을 Action으로 분류한다."""
+    result = await _invoke(action_model, messages)
+    _log_usage("행동 분류", result["raw"])
+    if result["parsed"] is None:  # 형식에 맞는 답을 받지 못했다 (parsing_error에 이유가 있다)
+        logger.warning("행동 분류를 받지 못했다: %s", result["parsing_error"])
+        raise LLMError("행동을 분류하지 못했다. 다시 시도해야 한다")
+    return result["parsed"]
+
+
+async def narrate(messages: list[dict[str, str]]) -> str:
+    """게임 마스터의 장면 서술을 받는다."""
+    message = await _invoke(chat_model, messages)
+    _log_usage("장면 서술", message)
+    text = message.text.strip()
+    if not text:
+        logger.warning("빈 서술을 받았다")
+        raise LLMError("장면을 받지 못했다. 다시 시도해야 한다")
+    return text
