@@ -26,8 +26,6 @@ answer_model = chat_model.with_structured_output(ChatAnswer, include_raw=True)
 
 class LLMError(Exception):
     """LLM 호출에 실패했을 때"""
-
-
 async def generate_answer(messages: list[dict[str, str]]) -> tuple[ChatAnswer, dict[str, int]]:
     """대화를 보내고 ChatAnswer와 토큰 사용량을 돌려준다. (STEP 02와 쓰는 법이 같다)"""
     try:
